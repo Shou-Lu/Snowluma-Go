@@ -1,10 +1,10 @@
 # SnowLuma Go
 
-SnowLuma Go 是一个把 [SnowLuma](https://github.com/TomyJan/SnowLuma) 一键装好并接入 AstrBot 的插件：下载安装、启动登录、QQ 进程挂载、OneBot 反向 WS 配置全部自动完成，配置通过 SnowLuma 官方 WebUI API 写入并热重载。
+SnowLuma Go 是一个把 [SnowLuma](https://github.com/TomyJan/SnowLuma) 一键装好并接入 AstrBot 的插件：下载安装、启动登录、QQ 进程挂载、OneBot 反向 WS 配置全部自动完成，配置通过 SnowLuma 官方 WebUI API 写入并热重载。发行包与 Linux QQ 安装包统一由 [Shou-Lu/Snowluma-Go Releases](https://github.com/Shou-Lu/Snowluma-Go/releases) 提供。
 
 ## 功能
 
-- 一键安装 / 更新 SnowLuma（官方 Releases，支持 full / lite 与镜像加速）
+- 一键安装 / 更新 SnowLuma（[Snowluma-Go Releases](https://github.com/Shou-Lu/Snowluma-Go/releases)，支持 full / lite 与镜像加速）
 - 托管启动、停止、重启，实时查看运行日志
 - 自动登录 SnowLuma WebUI，自动处理初始密码与协议确认
 - 通过官方 API 写入 AstrBot 的 OneBot v11 反向 WS 连接并热重载，无需手改配置文件或重启
@@ -37,7 +37,9 @@ SnowLuma Go 是一个把 [SnowLuma](https://github.com/TomyJan/SnowLuma) 一键�
 
 状态卡里的 **WebUI 密码** 可以「显示 / 复制 / 重置」，需要直接进 SnowLuma 后台时用。
 
-### 3. 启动并登录 QQ
+### 3. 安装并登录 QQ
+
+Linux（Debian / Ubuntu）可以直接在 **配置 → 维护与帮助 → 安装 / 更新 QQ** 里安装 QQ：插件会从 [Snowluma-Go Releases](https://github.com/Shou-Lu/Snowluma-Go/releases) 下载 `QQ_3.2.35_261103_amd64_01.deb`，用 sudo `dpkg` 安装并自动补齐依赖。Windows 请从 QQ 官网安装 QQNT。
 
 1. 点 **启动 QQ**。
    - Windows / 有桌面的 Linux：直接在你当前桌面弹出 QQ 登录窗口。
@@ -93,6 +95,7 @@ SnowLuma Go 是一个把 [SnowLuma](https://github.com/TomyJan/SnowLuma) 一键�
 | 清理 QQ 进程 | 结束当前用户的 QQ 进程；存在其他用户的旧进程时会再询问 sudo 密码 |
 | 修复 QQ 权限 | 修正 `~/.config/QQ` 属主、设置 `kernel.yama.ptrace_scope=0`、给 Node 授予 ptrace 能力 |
 | 修复 QQ 登录界面 | 恢复被 NapCat 补丁改掉的 QQ 启动入口，并回滚 QQ 热更新版本 |
+| 安装 / 更新 QQ | 从 Snowluma-Go Releases 下载 `QQ_*_amd64_*.deb` 并用 sudo 安装 / 升级（仅 Linux） |
 | 安装 Linux 依赖 | 安装 xvfb / x11vnc / fluxbox / dbus-x11 / scrot / xdotool 等无头运行依赖 |
 | 使用引导 | 重新播放首次使用引导 |
 
@@ -253,6 +256,7 @@ SnowLuma 通过 ptrace 注入 QQ，被 Yama 或权限策略拦住了。
 - QQNT 9.9.x（Windows / Linux）；QQ 登录需自行完成
 - 使用 full 发行包无需额外运行时；使用 lite 发行包需 Node.js `^24.22.1 || >=26.12.1`
 - 可访问 GitHub Releases（或配置下载镜像）
+- Linux 可直接在配置页安装 QQ（使用 Releases 中的 `QQ_*_amd64_*.deb`）
 
 无桌面 Linux 还需要 `xvfb`、`x11vnc`、`fluxbox`、`dbus-x11`、`scrot`、`x11-utils`、`xdotool`，可以直接用 **安装 Linux 依赖** 一键安装。
 

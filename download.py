@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+import re
 import shutil
 import tarfile
 import time
@@ -25,11 +26,13 @@ from typing import Any, Dict, List, Optional
 
 import aiohttp
 
-from .linux_tools import install_linux_deps, missing_linux_deps
+from .linux_tools import install_linux_deps, missing_linux_deps, run_sudo
 from .utils import (
+    DEFAULT_QQ_DEB_NAME,
     GITHUB_API,
     GITHUB_MIRRORS,
     IS_WINDOWS,
+    SNOWLUMA_LATEST_DOWNLOAD,
     SNOWLUMA_RELEASE_BASE,
     archive_extension,
     find_node_executable,
@@ -39,6 +42,7 @@ from .utils import (
     node_version_tuple,
     platform_asset_key,
     release_asset_name,
+    release_version_from_tag,
     shorten,
 )
 
@@ -46,6 +50,9 @@ from .utils import (
 # archives that would explode far beyond that.
 MAX_ARCHIVE_MEMBERS = 20_000
 MAX_UNPACKED_BYTES = 4 * 1024 * 1024 * 1024
+
+# Linux QQ ships as an amd64 .deb next to the SnowLuma bundles.
+QQ_DEB_RE = re.compile(r"^QQ[_-].*_(amd64|x86_64)_[^/]*\.deb$", re.IGNORECASE)
 
 # A mirror that starts fast and then crawls can otherwise hold the install
 # forever: aiohttp's sock_read timeout only fires when *no* bytes arrive, and
@@ -86,7 +93,6 @@ class SnowLumaDownloadMixin:
         if cached and not force and now - cached[0] < 600:
             return cached[1]
 
-        key = platform_asset_key()
         out: List[Dict[str, Any]] = []
         try:
             data = await self._github_json(f"{GITHUB_API}/releases?per_page=30")
@@ -104,17 +110,24 @@ class SnowLumaDownloadMixin:
             if not tag:
                 continue
             assets = [str((a or {}).get("name") or "") for a in (rel.get("assets") or [])]
-            full_name = f"SnowLuma-{tag}-{key}{archive_extension()}" if key else ""
-            lite_name = f"SnowLuma-{tag}-{key}-lite{archive_extension()}" if key else ""
+            # The repository also hosts regular plugin releases; keep the
+            # version picker focused on SnowLuma mirror releases only.
+            if not tag.lower().startswith("snowluma-") and not any(
+                name.startswith("SnowLuma-") for name in assets
+            ):
+                continue
+            full_name = release_asset_name(tag, "full") or ""
+            lite_name = release_asset_name(tag, "lite") or ""
             out.append(
                 {
                     "tag": tag,
+                    "version": release_version_from_tag(tag),
                     "name": str(rel.get("name") or tag),
                     "published_at": str(rel.get("published_at") or ""),
                     "prerelease": bool(rel.get("prerelease")),
                     "body": shorten(str(rel.get("body") or ""), 500),
-                    "has_full": full_name in assets,
-                    "has_lite": lite_name in assets,
+                    "has_full": bool(full_name) and full_name in assets,
+                    "has_lite": bool(lite_name) and lite_name in assets,
                     "assets": assets,
                 }
             )
@@ -122,10 +135,40 @@ class SnowLumaDownloadMixin:
         self._releases_cache = (now, out)
         return out
 
+    async def _release_payload(self, version: str) -> Dict[str, Any]:
+        """Return a GitHub release object for ``latest`` or an explicit tag.
+
+        The mirror repository can also host regular plugin releases, so
+        ``latest`` must not blindly trust ``/releases/latest``: pick the newest
+        release that actually ships a SnowLuma bundle for this platform.
+        """
+        if version != "latest":
+            return await self._github_json(f"{GITHUB_API}/releases/tags/{version}")
+
+        data = await self._github_json(f"{GITHUB_API}/releases?per_page=30")
+        if isinstance(data, list):
+            key = platform_asset_key()
+            if key:
+                for rel in data:
+                    if not isinstance(rel, dict):
+                        continue
+                    tag = str(rel.get("tag_name") or "")
+                    names = {
+                        str((a or {}).get("name") or "")
+                        for a in (rel.get("assets") or [])
+                        if isinstance(a, dict)
+                    }
+                    candidates = {
+                        release_asset_name(tag, "full"),
+                        release_asset_name(tag, "lite"),
+                    }
+                    if any(name and name in names for name in candidates):
+                        return rel
+        return await self._github_json(f"{GITHUB_API}/releases/latest")
+
     async def resolve_release(self, version: Optional[str] = None) -> Dict[str, Any]:
         """Resolve ``version`` (``latest`` or a tag) into a concrete asset."""
         version = str(version or "latest").strip() or "latest"
-        api_url = f"{GITHUB_API}/releases/latest" if version == "latest" else f"{GITHUB_API}/releases/tags/{version}"
 
         flavor = str(self.plugin.config.get("release_flavor", "full") or "full").lower()
         result: Dict[str, Any] = {
@@ -139,7 +182,7 @@ class SnowLumaDownloadMixin:
         }
 
         try:
-            data = await self._github_json(api_url)
+            data = await self._release_payload(version)
         except Exception as e:
             self._log(f"[releases] [warn] GitHub API 解析版本失败（{e}），回退直链", "warning")
             data = {}
@@ -195,6 +238,199 @@ class SnowLumaDownloadMixin:
         return result
 
     # ------------------------------------------------------------------ #
+    # Linux QQ package (shipped next to the SnowLuma bundles)
+    # ------------------------------------------------------------------ #
+
+    @staticmethod
+    def _pick_qq_asset(release: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        assets = [a for a in (release.get("assets") or []) if isinstance(a, dict)]
+        candidates = [
+            a for a in assets if QQ_DEB_RE.match(str(a.get("name") or ""))
+        ]
+        if not candidates:
+            candidates = [
+                a
+                for a in assets
+                if str(a.get("name") or "").lower().endswith(".deb")
+            ]
+        if not candidates:
+            return None
+        for asset in candidates:
+            if str(asset.get("name") or "") == DEFAULT_QQ_DEB_NAME:
+                return asset
+        return candidates[0]
+
+    async def resolve_qq_package(self, version: Optional[str] = None) -> Dict[str, Any]:
+        """Locate the Linux QQ ``.deb`` published with the mirror releases."""
+        version = str(version or "latest").strip() or "latest"
+        result: Dict[str, Any] = {
+            "tag": version,
+            "asset_name": DEFAULT_QQ_DEB_NAME,
+            # GitHub redirects /releases/latest/download/<asset> to the newest
+            # release; this still works when the metadata API is unreachable.
+            "asset_url": f"{SNOWLUMA_LATEST_DOWNLOAD}/{DEFAULT_QQ_DEB_NAME}",
+            "asset_size": 0,
+        }
+        try:
+            if version == "latest":
+                data = await self._github_json(f"{GITHUB_API}/releases?per_page=30")
+                releases = data if isinstance(data, list) else []
+            else:
+                releases = [await self._github_json(f"{GITHUB_API}/releases/tags/{version}")]
+        except Exception as e:
+            self._log(f"[qq-install] [warn] 获取 QQ 安装包信息失败: {e}", "warning")
+            return result
+
+        for rel in releases:
+            if not isinstance(rel, dict):
+                continue
+            asset = self._pick_qq_asset(rel)
+            if asset is None:
+                continue
+            name = str(asset.get("name") or DEFAULT_QQ_DEB_NAME)
+            rel_tag = str(rel.get("tag_name") or version)
+            result.update(
+                {
+                    "tag": rel_tag,
+                    "asset_name": name,
+                    "asset_url": str(asset.get("browser_download_url") or "")
+                    or f"{SNOWLUMA_RELEASE_BASE}/{rel_tag}/{name}",
+                    "asset_size": int(asset.get("size") or 0),
+                }
+            )
+            return result
+        return result
+
+    async def install_qq_package(self, sudo_password: str = "") -> Dict[str, Any]:
+        """Download the Linux QQ deb from the mirror and install it with sudo."""
+        if IS_WINDOWS:
+            return {
+                "ok": False,
+                "message": "Linux QQ 安装包仅支持 Linux；Windows 请从官网安装 QQNT",
+            }
+        if not sudo_password:
+            return {"ok": False, "need_sudo": True, "message": "安装 QQ 需要 sudo 密码"}
+        if getattr(self, "_qq_installing", False):
+            return {"ok": False, "message": "已有 QQ 安装任务在进行"}
+        self._qq_installing = True
+        try:
+            resolved = await self.resolve_qq_package()
+            name = str(resolved.get("asset_name") or DEFAULT_QQ_DEB_NAME)
+            url = str(resolved.get("asset_url") or "")
+            if not url:
+                raise RuntimeError("无法解析 QQ 安装包下载地址")
+            try:
+                size = max(0, int(resolved.get("asset_size") or 0))
+            except (TypeError, ValueError):
+                size = 0
+
+            downloads = self.persistent_dir / "downloads"
+            downloads.mkdir(parents=True, exist_ok=True)
+            deb = downloads / name
+            try:
+                if deb.exists():
+                    deb.unlink()
+            except Exception:
+                pass
+
+            prefixes = self._mirror_prefixes()
+            if size:
+                self._log(
+                    f"[qq-install] 开始下载 {name}（{round(size / 1048576, 1)}MB）"
+                )
+            else:
+                self._log(f"[qq-install] 开始下载 {name}")
+            # Keep QQ download progress out of the SnowLuma install panel.
+            qq_state: Dict[str, Any] = {}
+            downloaded = False
+            for idx, prefix in enumerate(prefixes, 1):
+                target = url if not prefix else f"{prefix.rstrip('/')}/{url}"
+                label = prefix or "official"
+                self._log(f"[qq-install] [{idx}/{len(prefixes)}] 尝试源: {label}")
+                if await self._download_to_file(
+                    target,
+                    deb,
+                    label,
+                    idx,
+                    len(prefixes),
+                    expected_size=size,
+                    state=qq_state,
+                ):
+                    downloaded = True
+                    self._last_good_mirror = prefix
+                    break
+                try:
+                    if deb.exists():
+                        deb.unlink()
+                except Exception:
+                    pass
+            if not downloaded:
+                raise RuntimeError("QQ 安装包下载失败（所有下载源均失败）")
+
+            try:
+                with open(deb, "rb") as fh:
+                    magic = fh.read(8)
+            except OSError as e:
+                raise RuntimeError(f"读取 QQ 安装包失败: {e}")
+            if magic != b"!<arch>\n":
+                raise RuntimeError("下载到的文件不是有效的 deb 安装包，请检查下载镜像")
+
+            digest = self._sha256_file(deb)
+            self._log(f"[qq-install] [ok] 下载完成（SHA256 {digest[:16]}…），开始安装")
+
+            code, output = await run_sudo(
+                self.plugin, ["dpkg", "-i", str(deb)], sudo_password, timeout=600
+            )
+            if code != 0:
+                self._log(
+                    f"[qq-install] [warn] dpkg 返回 {code}，尝试自动补齐依赖: "
+                    f"{shorten(str(output), 160)}",
+                    "warning",
+                )
+                _update_code, _update_out = await run_sudo(
+                    self.plugin,
+                    ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "update"],
+                    sudo_password,
+                    timeout=300,
+                )
+                code, output = await run_sudo(
+                    self.plugin,
+                    ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-f", "-y"],
+                    sudo_password,
+                    timeout=600,
+                )
+                if code != 0:
+                    raise RuntimeError(
+                        "QQ 安装包安装失败：" + shorten(str(output), 300)
+                    )
+
+            qq_info: Dict[str, Any] = {}
+            try:
+                qq_info = self.qq.detect(force=True)
+            except Exception:
+                qq_info = {}
+            version = str(qq_info.get("version") or "")
+            path = str(qq_info.get("path") or "")
+            self._snapshot_ts = 0.0
+            suffix = f"（{version}）" if version else ""
+            self._log(f"[qq-install] [ok] Linux QQ 安装完成{suffix} {path}".strip())
+            message = "Linux QQ 安装完成" + suffix
+            if not qq_info.get("installed"):
+                message += "，但未检测到可执行文件，可在配置里手动填写 QQ 路径"
+            return {
+                "ok": True,
+                "message": message,
+                "version": version,
+                "path": path,
+                "package": name,
+            }
+        except Exception as e:
+            self._log(f"[qq-install] [err] {e}", "error")
+            return {"ok": False, "message": str(e)}
+        finally:
+            self._qq_installing = False
+
+    # ------------------------------------------------------------------ #
     # Download
     # ------------------------------------------------------------------ #
 
@@ -246,7 +482,9 @@ class SnowLumaDownloadMixin:
         index: int,
         total: int,
         expected_size: int = 0,
+        state: Optional[Dict[str, Any]] = None,
     ) -> bool:
+        state = state if state is not None else self.download_state
         ssl_ctx = make_ssl_context(strict=(label == "official"))
         connector = aiohttp.TCPConnector(ssl=ssl_ctx)
         try:
@@ -276,7 +514,7 @@ class SnowLumaDownloadMixin:
                             now = time.time()
                             if now - last_report >= 0.4:
                                 elapsed = max(0.001, now - started)
-                                self.download_state.update(
+                                state.update(
                                     {
                                         "downloaded_mb": round(received / 1048576, 2),
                                         "speed_kbps": round(received / elapsed / 1024, 1),
@@ -284,8 +522,8 @@ class SnowLumaDownloadMixin:
                                     }
                                 )
                                 if expected > 0:
-                                    self.download_state["total_mb"] = round(expected / 1048576, 2)
-                                    self.download_state["percent"] = min(99, received * 100 // expected)
+                                    state["total_mb"] = round(expected / 1048576, 2)
+                                    state["percent"] = min(99, received * 100 // expected)
                                 last_report = now
                             if now - window_started >= SPEED_WINDOW_SECONDS:
                                 window_speed = (received - window_received) / max(

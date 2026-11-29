@@ -692,6 +692,7 @@
         $("btn-fix-linux").disabled = S.busy.has("linux-fix");
         $("btn-qq-repair-ui").disabled = S.busy.has("qq-repair");
         $("btn-install-deps").disabled = S.busy.has("linux-deps");
+        $("btn-install-qq").disabled = S.busy.has("qq-install") || !!status.is_windows;
     }
 
     // ------------------------------------------------------------------
@@ -1471,6 +1472,24 @@
             result.ok ? "ok" : "err", 8000);
     }
 
+    async function actionInstallQQ() {
+        if (!(await confirmDialog(
+            "将从 SnowLuma 发行页下载 Linux QQ 安装包（QQ_3.2.35_261103_amd64_01.deb），" +
+            "并使用 sudo dpkg 安装 / 升级。建议先关闭正在运行的 QQ。继续？",
+            "安装 QQ"
+        ))) return;
+        const enc = await promptSudo("安装 Linux QQ 需要 sudo 密码（仅本次使用）");
+        if (!enc) return;
+        const result = await run("qq-install", () =>
+            apiPost("qq/install", { sudo_password_enc: enc }, 600000)
+        );
+        if (result) {
+            toast(result.message || (result.ok ? "Linux QQ 安装完成" : "Linux QQ 安装失败"),
+                result.ok ? "ok" : "err", result.ok ? 8000 : 10000);
+        }
+        refreshStatus();
+    }
+
     async function actionCheckUpdate() {
         const result = await run("check-update", () => apiGet("update/check"));
         if (!result) return;
@@ -1630,7 +1649,8 @@
                 const flags = [];
                 if (release.prerelease) flags.push("预发布");
                 if (release.has_full === false && release.has_lite === false) flags.push("无本平台包");
-                options.push('<option value="' + esc(release.tag) + '">' + esc(release.tag) +
+                const label = release.version ? "v" + release.version : release.tag;
+                options.push('<option value="' + esc(release.tag) + '">' + esc(label) +
                     (flags.length ? " [" + flags.join("/") + "]" : "") + "</option>");
             });
             select.innerHTML = options.join("");
@@ -1898,6 +1918,7 @@
         $("btn-fix-linux").addEventListener("click", actionFixLinux);
         $("btn-qq-repair-ui").addEventListener("click", actionRepairQQ);
         $("btn-install-deps").addEventListener("click", actionInstallDeps);
+        $("btn-install-qq").addEventListener("click", actionInstallQQ);
         $("btn-qq-login-refresh").addEventListener("click", refreshQQLogin);
         $("btn-qq-login-restart").addEventListener("click", restartQQLogin);
         $("btn-copy-qq-vnc").addEventListener("click", actionCopyQQVnc);

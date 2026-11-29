@@ -20,8 +20,13 @@
 
         * { margin: 0; padding: 0; box-sizing: border-box; }
 
+        /* Form controls do not inherit the page font by default, which made
+           buttons and selects render in a different font on Linux. */
+        button, input, select, textarea { font-family: inherit; }
+
         body {
-            font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+            font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei',
+                'Noto Sans CJK SC', 'Source Han Sans SC', 'WenQuanYi Micro Hei', sans-serif;
             color: var(--text);
             min-height: 100vh;
             padding: 14px;

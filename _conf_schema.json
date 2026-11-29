@@ -27,7 +27,7 @@
         "type": "bool",
         "description": "启动 SnowLuma 时自动启动 QQ",
         "default": true,
-        "hint": "默认开启。仅在本机模式生效；若已经检测到运行中的 QQ 主进程则不会重复启动。QQ 登录仍需自行扫码 / 快速登录。"
+        "hint": "默认开启。仅在本机模式生效；若已经检测到运行中的 QQ 主进程则不会重复启动。QQ 登录仍需自行扫码 / 快速登录。Linux 可在插件「配置 → 维护与帮助 → 安装 / 更新 QQ」里一键安装。"
     },
     "deploy_mode": {
         "type": "string",
@@ -51,7 +51,7 @@
         "type": "string",
         "description": "默认安装版本",
         "default": "latest",
-        "hint": "latest 或具体 tag（如 v2.2.0）。安装时可在插件页面选择其他版本。"
+        "hint": "latest 或具体 tag（如 snowluma-2.4.2 / v2.2.0）。安装时可在插件页面选择其他版本。"
     },
     "release_flavor": {
         "type": "string",

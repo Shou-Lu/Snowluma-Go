@@ -67,6 +67,18 @@ a { color: var(--primary-light); }
 .modal-content.download-content { width: 560px; }
 .modal-content .form-group input[type="password"] { font-family: 'Consolas', monospace; }
 
+/* The sudo dialog explains why root is needed; keep that line readable
+   (it used to inherit the 10px .mini-note size). */
+#sudo-reason {
+    font-size: 12px;
+    line-height: 1.65;
+    color: var(--text);
+    padding: 9px 11px;
+    border: 1px solid rgba(0, 174, 236, 0.28);
+    border-radius: 10px;
+    background: rgba(0, 174, 236, 0.08);
+}
+
 .form-section .aux-buttons {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
@@ -473,5 +485,10 @@ html[data-theme="light"] .install-grid select {
 }
 html[data-theme="light"] .pwd-text { color: #303133; }
 html[data-theme="light"] .pwd-text.revealed { color: #303133; font-weight: 600; }
+html[data-theme="light"] #sudo-reason {
+    color: #303133;
+    background: #ecf5ff;
+    border-color: #d9ecff;
+}
 html[data-theme="light"] .toggle-slider { background: #c0c4cc; }
 html[data-theme="light"] .toggle-switch input:checked + .toggle-slider { background: #409eff; }

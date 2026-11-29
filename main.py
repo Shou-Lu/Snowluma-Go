@@ -55,7 +55,7 @@ from .utils import (
     write_json,
 )  # noqa: F401  (read_json/write_json are kept for future migrations)
 
-PLUGIN_CODE_VERSION = "1.0.10"
+PLUGIN_CODE_VERSION = "1.0.11"
 
 # Bump together with ONBOARD_VERSION in bridge.js so upgraded users get the
 # refreshed guide exactly once.
@@ -157,6 +157,7 @@ class SnowLumaGoPlugin(Star):
             ("qq/repair-ui", self.api_qq_repair_ui, ["POST"], "修复 QQ 登录界面"),
             ("linux/fix-permissions", self.api_linux_fix_permissions, ["POST"], "修复 QQ 权限"),
             ("linux/install-deps", self.api_linux_install_deps, ["POST"], "安装 Linux 依赖"),
+            ("qq/install", self.api_qq_install, ["POST"], "安装 / 更新 Linux QQ"),
             ("hook/all", self.api_hook_all, ["POST"], "挂载全部 QQ 进程"),
             ("hook/load", self.api_hook_load, ["POST"], "挂载指定 QQ 进程"),
             ("hook/unload", self.api_hook_unload, ["POST"], "卸载指定 QQ 进程"),
@@ -625,6 +626,36 @@ class SnowLumaGoPlugin(Star):
             )
         self._linux_deps_task = asyncio.ensure_future(self._run_linux_deps(password))
         return json_response({"ok": True, "message": "已开始安装 Linux 依赖，请稍后查看插件日志"})
+
+    async def api_qq_install(self):
+        try:
+            if IS_WINDOWS:
+                return json_response(
+                    {
+                        "ok": False,
+                        "message": "Linux QQ 安装包仅支持 Linux；Windows 请从 QQ 官网安装 QQNT",
+                    }
+                )
+            _payload, password, sudo_err = await self._read_sudo_payload()
+            if sudo_err:
+                return error_response(sudo_err)
+            if not password:
+                return json_response(
+                    {
+                        "ok": False,
+                        "need_sudo": True,
+                        "message": "安装 Linux QQ 需要 sudo 密码",
+                    }
+                )
+            result = await self.manager.install_qq_package(password)
+            if result.get("ok"):
+                try:
+                    await self.manager.refresh_accounts()
+                except Exception:
+                    pass
+            return json_response(result)
+        except Exception as exc:
+            return error_response(f"安装 Linux QQ 失败: {shorten(str(exc), 200)}")
 
     async def _run_linux_deps(self, password: str) -> None:
         try:

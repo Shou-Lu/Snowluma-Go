@@ -97,8 +97,17 @@ GITHUB_MIRRORS: List[str] = [
     "https://ghfast.top/",
 ]
 
-GITHUB_API = "https://api.github.com/repos/TomyJan/SnowLuma"
-SNOWLUMA_RELEASE_BASE = "https://github.com/TomyJan/SnowLuma/releases/download"
+# SnowLuma bundles and the Linux QQ package are mirrored on this repository's
+# releases (tags look like ``snowluma-2.4.2``, assets like
+# ``SnowLuma-v2.4.2-linux-x64.tar.gz``).
+GITHUB_API = "https://api.github.com/repos/Shou-Lu/Snowluma-Go"
+SNOWLUMA_RELEASE_BASE = "https://github.com/Shou-Lu/Snowluma-Go/releases/download"
+SNOWLUMA_LATEST_DOWNLOAD = "https://github.com/Shou-Lu/Snowluma-Go/releases/latest/download"
+
+# The Linux QQ package shipped next to the SnowLuma bundles. The resolver also
+# accepts any newer ``QQ_*_amd64_*.deb`` asset and only uses this name as the
+# last-resort direct link.
+DEFAULT_QQ_DEB_NAME = "QQ_3.2.35_261103_amd64_01.deb"
 
 # Files that prove a directory is a SnowLuma runtime root.
 INSTALL_MARKERS = ("index.mjs", "check-node-version.cjs", "package.json")
@@ -311,12 +320,28 @@ def archive_extension() -> str:
     return ".zip" if IS_WINDOWS else ".tar.gz"
 
 
+def release_version_from_tag(tag: str) -> str:
+    """Turn a mirror release tag into the version used in asset names.
+
+    ``snowluma-2.4.2`` / ``v2.4.2`` / ``2.4.2`` all map to ``2.4.2`` so the
+    mirrored bundles keep their upstream name (``SnowLuma-v2.4.2-...``).
+    """
+    text = str(tag or "").strip()
+    if text.lower().startswith("snowluma-"):
+        text = text[len("snowluma-") :]
+    if text[:1].lower() == "v" and text[1:2].isdigit():
+        text = text[1:]
+    return text
+
+
 def release_asset_name(tag: str, flavor: str) -> Optional[str]:
     key = platform_asset_key()
     if not key:
         return None
     suffix = "-lite" if (flavor or "").lower() == "lite" else ""
-    return f"SnowLuma-{tag}-{key}{suffix}{archive_extension()}"
+    version = release_version_from_tag(tag)
+    stem = f"SnowLuma-v{version}" if version else f"SnowLuma-{tag}"
+    return f"{stem}-{key}{suffix}{archive_extension()}"
 
 
 def node_binary_candidates(root: Path) -> List[Path]:
