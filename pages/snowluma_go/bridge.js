@@ -616,8 +616,26 @@
         const guide = $("guide");
         const parts = [];
         let kind = "";
+        const qqInstalled = !!(status.qq && status.qq.installed);
 
-        if ((status.qq_env || []).length) {
+        if (!qqInstalled && !status.external) {
+            kind = "warn";
+            parts.push("<strong>未检测到 QQ</strong><br>" +
+                (status.is_windows
+                    ? "请先从 QQ 官网安装 QQNT，或在配置里填写 QQ 可执行文件路径。"
+                    : "可以直接安装 Linux QQ，或在配置里填写已有的 QQ 可执行文件路径。") +
+                (status.installed
+                    ? ""
+                    : "<br><span class=\"mini-note\">另外尚未安装 SnowLuma，可在「配置 → 维护与帮助 → 下载与安装」里安装。</span>"));
+            parts.push('<div class="guide-actions">' +
+                (status.is_windows
+                    ? ""
+                    : '<button class="btn btn-sm btn-primary" data-action="install-qq">安装 QQ</button>') +
+                '<button class="btn btn-sm" data-action="open-config">填写 QQ 路径</button></div>');
+        } else if (!status.installed) {
+            kind = "warn";
+            parts.push("<strong>尚未安装 SnowLuma</strong><br>打开「配置 → 维护与帮助 → 下载与安装」，选择版本与镜像后点「安装 / 更新」即可自动下载并部署。");
+        } else if ((status.qq_env || []).length) {
             kind = "warn";
             parts.push("<strong>QQ 启动环境需要修复</strong><br>" +
                 esc(status.qq_env.join("、")) +
@@ -630,9 +648,6 @@
             parts.push('<div class="guide-actions">' +
                 '<button class="btn btn-sm" data-action="open-webui">打开 WebUI</button>' +
                 '<button class="btn btn-sm btn-primary" data-action="accept-agreements">我同意</button></div>');
-        } else if (!status.installed) {
-            kind = "warn";
-            parts.push("<strong>尚未安装 SnowLuma</strong><br>打开「配置 → 维护与帮助 → 下载与安装」，选择版本与镜像后点「安装 / 更新」即可自动下载并部署。");
         } else if (status.last_error) {
             kind = "error";
             parts.push("<strong>最近错误</strong><br>" + esc(shorten(status.last_error, 300)));
@@ -1480,6 +1495,7 @@
         ))) return;
         const enc = await promptSudo("安装 Linux QQ 需要 sudo 密码（仅本次使用）");
         if (!enc) return;
+        toast("正在下载并安装 Linux QQ，进度可在右侧日志查看", "ok", 4000);
         const result = await run("qq-install", () =>
             apiPost("qq/install", { sudo_password_enc: enc }, 600000)
         );
@@ -2059,6 +2075,8 @@
             if (!target) return;
             const action = target.dataset.action;
             if (action === "sync") { actionSync(); return; }
+            if (action === "install-qq") { actionInstallQQ(); return; }
+            if (action === "open-config") { openConfig(); return; }
             if (action === "start-qq-sudo") { actionStartQQ(); return; }
             if (action === "hook-load") { actionHook(Number(target.dataset.pid || 0), "load"); return; }
             if (action === "hook-unload") { actionHook(Number(target.dataset.pid || 0), "unload"); return; }

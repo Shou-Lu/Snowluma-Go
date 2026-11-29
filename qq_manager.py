@@ -1319,6 +1319,8 @@ class QQManager:
         """Cheap, side-effect-free version of ``_qq_env_problems`` for status."""
         if IS_WINDOWS:
             return []
+        if not self.detect().get("installed"):
+            return []
         problems: List[str] = []
         config = Path.home() / ".config" / "QQ"
         log_dir = config / "log"
@@ -1360,6 +1362,12 @@ class QQManager:
         """
         if IS_WINDOWS:
             return {"ok": True, "skipped": True}
+        if not self.detect().get("installed"):
+            return {
+                "ok": True,
+                "skipped": True,
+                "message": "未检测到 QQ，跳过启动环境检查",
+            }
         napcat = await self.auto_repair_napcat_entry(password)
         if napcat.get("need_sudo") or not napcat.get("ok"):
             return napcat
