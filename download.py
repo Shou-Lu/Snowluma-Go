@@ -26,7 +26,13 @@ from typing import Any, Dict, List, Optional
 
 import aiohttp
 
-from .linux_tools import install_linux_deps, missing_linux_deps, run_sudo
+from .linux_tools import (
+    install_linux_deps,
+    missing_linux_deps,
+    needs_sudo_password,
+    privilege_mode,
+    run_sudo,
+)
 from .utils import (
     DEFAULT_QQ_DEB_NAME,
     GITHUB_API,
@@ -308,7 +314,12 @@ class SnowLumaDownloadMixin:
                 "ok": False,
                 "message": "Linux QQ 安装包仅支持 Linux；Windows 请从官网安装 QQNT",
             }
-        if not sudo_password:
+        if privilege_mode() == "unavailable":
+            return {
+                "ok": False,
+                "message": "当前用户不是 root，且系统未安装 sudo；请安装 sudo 或用 root 运行 AstrBot",
+            }
+        if not sudo_password and needs_sudo_password():
             return {"ok": False, "need_sudo": True, "message": "安装 QQ 需要 sudo 密码"}
         if getattr(self, "_qq_installing", False):
             return {"ok": False, "message": "已有 QQ 安装任务在进行"}
@@ -676,7 +687,7 @@ class SnowLumaDownloadMixin:
                 if missing:
                     self.download_state.update({"phase": "deps", "message": "检查系统依赖"})
                     self._log(f"[install] 缺少系统依赖: {', '.join(missing)}")
-                    if not sudo_password:
+                    if not sudo_password and needs_sudo_password():
                         raise RuntimeError(
                             "缺少系统依赖（"
                             + ", ".join(missing)

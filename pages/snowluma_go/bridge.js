@@ -1478,11 +1478,14 @@
             "libcap2-bin、scrot、imagemagick、x11-utils、xdotool，可能需要几分钟。继续？",
             "安装依赖"
         ))) return;
-        const enc = await promptSudo("安装 Linux 依赖需要 sudo 密码（仅本次使用）");
-        if (!enc) return;
-        const result = await run("linux-deps", () =>
-            apiPost("linux/install-deps", { sudo_password_enc: enc })
-        );
+        let result = await run("linux-deps", () => apiPost("linux/install-deps", {}));
+        if (result && result.need_sudo) {
+            const enc = await promptSudo("安装 Linux 依赖需要 sudo 密码（仅本次使用）");
+            if (!enc) return;
+            result = await run("linux-deps", () =>
+                apiPost("linux/install-deps", { sudo_password_enc: enc })
+            );
+        }
         if (result) toast(result.message || (result.ok ? "安装完成" : "安装失败"),
             result.ok ? "ok" : "err", 8000);
     }
@@ -1490,15 +1493,19 @@
     async function actionInstallQQ() {
         if (!(await confirmDialog(
             "将从 SnowLuma 发行页下载 Linux QQ 安装包（QQ_3.2.35_261103_amd64_01.deb），" +
-            "并使用 sudo dpkg 安装 / 升级。建议先关闭正在运行的 QQ。继续？",
+            "并使用 dpkg 安装 / 升级。建议先关闭正在运行的 QQ。继续？",
             "安装 QQ"
         ))) return;
-        const enc = await promptSudo("安装 Linux QQ 需要 sudo 密码（仅本次使用）");
-        if (!enc) return;
-        toast("正在下载并安装 Linux QQ，进度可在右侧日志查看", "ok", 4000);
-        const result = await run("qq-install", () =>
-            apiPost("qq/install", { sudo_password_enc: enc }, 600000)
-        );
+        toast("正在检查并安装 Linux QQ，进度可在右侧日志查看", "ok", 4000);
+        let result = await run("qq-install", () => apiPost("qq/install", {}, 600000));
+        if (result && result.need_sudo) {
+            const enc = await promptSudo("安装 Linux QQ 需要 sudo 密码（仅本次使用）");
+            if (!enc) return;
+            toast("正在下载并安装 Linux QQ，进度可在右侧日志查看", "ok", 4000);
+            result = await run("qq-install", () =>
+                apiPost("qq/install", { sudo_password_enc: enc }, 600000)
+            );
+        }
         if (result) {
             toast(result.message || (result.ok ? "Linux QQ 安装完成" : "Linux QQ 安装失败"),
                 result.ok ? "ok" : "err", result.ok ? 8000 : 10000);
@@ -1754,10 +1761,16 @@
         try {
             const deps = await apiGet("deps/status");
             if (deps && deps.linux && Array.isArray(deps.missing) && deps.missing.length) {
-                sudoEnc = await promptSudo(
-                    "安装前需要先安装 Linux 依赖：" + deps.missing.join("、") + "（仅本次使用）"
-                );
-                if (!sudoEnc) return;
+                if (deps.privilege === "unavailable") {
+                    toast("当前用户不是 root，且系统未安装 sudo；请安装 sudo 或用 root 运行 AstrBot", "err", 8000);
+                    return;
+                }
+                if (deps.need_sudo) {
+                    sudoEnc = await promptSudo(
+                        "安装前需要先安装 Linux 依赖：" + deps.missing.join("、") + "（仅本次使用）"
+                    );
+                    if (!sudoEnc) return;
+                }
             }
         } catch (error) { /* backend checks again */ }
 

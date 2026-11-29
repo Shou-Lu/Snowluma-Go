@@ -25,7 +25,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from astrbot.api import logger
 
-from .linux_tools import fix_qq_permissions, run_sudo
+from .linux_tools import fix_qq_permissions, needs_sudo_password, run_sudo
 from .utils import (
     CREATE_NO_WINDOW,
     IS_WINDOWS,
@@ -1380,7 +1380,7 @@ class QQManager:
                 "message": napcat.get("message") or "",
             }
         reason = "，".join(problems)
-        if not password:
+        if not password and needs_sudo_password():
             self.manager._log(
                 f"[qq] [warn] QQ 启动环境需要修复：{reason}；需要 sudo 密码",
                 "warning",
@@ -1431,7 +1431,7 @@ class QQManager:
             return {"ok": True, "skipped": True}
         if not state.get("broken"):
             return {"ok": True, "skipped": True, "message": "NapCat 注入文件完整，未自动修改"}
-        if not password:
+        if not password and needs_sudo_password():
             self.manager._log(
                 "[qq] [warn] 检测到 NapCat 注入已破坏 QQ 启动入口"
                 f"（main={state.get('main')}，napcat.mjs 缺失），"
@@ -1484,7 +1484,7 @@ class QQManager:
             return {"ok": False, "message": f"读取 package.json 失败: {state['error']}"}
         if not state.get("hijacked"):
             return {"ok": True, "already": True, "message": "QQ 启动入口正常，无需修复"}
-        if not password:
+        if not password and needs_sudo_password():
             return {
                 "ok": False,
                 "need_sudo": True,
@@ -1810,7 +1810,7 @@ class QQManager:
             try:
                 scope = int(Path("/proc/sys/kernel/yama/ptrace_scope").read_text().strip())
                 if scope > 0:
-                    if password:
+                    if password or not needs_sudo_password():
                         code, output = await run_sudo(
                             self.manager.plugin,
                             ["sysctl", "-w", "kernel.yama.ptrace_scope=0"],
@@ -2076,7 +2076,7 @@ class QQManager:
         # An old root-owned QQ is exactly why the panel can see a process but
         # SnowLuma cannot hook it. Use the one-shot sudo password for these.
         if foreign:
-            if password:
+            if password or not needs_sudo_password():
                 code, output = await run_sudo(
                     self.manager.plugin,
                     ["kill", "-9", *[str(pid) for pid in foreign]],

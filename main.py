@@ -37,7 +37,13 @@ except ImportError:  # pragma: no cover
     AstrBotConfig = dict  # type: ignore
 
 from .config_syncer import ConfigSyncer
-from .linux_tools import fix_qq_permissions, install_linux_deps, missing_linux_deps
+from .linux_tools import (
+    fix_qq_permissions,
+    install_linux_deps,
+    missing_linux_deps,
+    needs_sudo_password,
+    privilege_mode,
+)
 from .snowluma_manager import SnowLumaManager
 from .utils import (
     CONFIG_VERSION,
@@ -55,7 +61,7 @@ from .utils import (
     write_json,
 )  # noqa: F401  (read_json/write_json are kept for future migrations)
 
-PLUGIN_CODE_VERSION = "1.2.0"
+PLUGIN_CODE_VERSION = "1.2.1"
 
 # Bump together with ONBOARD_VERSION in bridge.js so upgraded users get the
 # refreshed guide exactly once.
@@ -239,7 +245,15 @@ class SnowLumaGoPlugin(Star):
     async def api_deps_status(self):
         if not IS_LINUX:
             return json_response({"ok": True, "missing": [], "linux": False})
-        return json_response({"ok": True, "missing": missing_linux_deps(), "linux": True})
+        return json_response(
+            {
+                "ok": True,
+                "missing": missing_linux_deps(),
+                "linux": True,
+                "need_sudo": needs_sudo_password(),
+                "privilege": privilege_mode(),
+            }
+        )
 
     async def api_save_theme(self):
         try:
@@ -455,7 +469,11 @@ class SnowLumaGoPlugin(Star):
         if sudo_err:
             return error_response(sudo_err)
         if IS_LINUX and missing_linux_deps():
-            if not password:
+            if privilege_mode() == "unavailable":
+                return error_response(
+                    "缺少 Linux 依赖，且当前用户不是 root / 系统未安装 sudo；请安装 sudo 或用 root 运行 AstrBot"
+                )
+            if not password and needs_sudo_password():
                 return json_response(
                     {
                         "ok": False,
@@ -620,7 +638,11 @@ class SnowLumaGoPlugin(Star):
         _payload, password, sudo_err = await self._read_sudo_payload()
         if sudo_err:
             return error_response(sudo_err)
-        if not password:
+        if privilege_mode() == "unavailable":
+            return error_response(
+                "当前用户不是 root，且系统未安装 sudo；请安装 sudo 或用 root 运行 AstrBot"
+            )
+        if not password and needs_sudo_password():
             return json_response(
                 {"ok": False, "need_sudo": True, "message": "该操作需要 sudo 密码"}
             )
@@ -639,7 +661,11 @@ class SnowLumaGoPlugin(Star):
             _payload, password, sudo_err = await self._read_sudo_payload()
             if sudo_err:
                 return error_response(sudo_err)
-            if not password:
+            if privilege_mode() == "unavailable":
+                return error_response(
+                    "当前用户不是 root，且系统未安装 sudo；请安装 sudo 或用 root 运行 AstrBot"
+                )
+            if not password and needs_sudo_password():
                 return json_response(
                     {
                         "ok": False,

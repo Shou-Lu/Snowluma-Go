@@ -40,36 +40,65 @@ def sudo_available() -> bool:
     return have_binary("sudo")
 
 
+def is_root() -> bool:
+    try:
+        return os.geteuid() == 0
+    except Exception:
+        return False
+
+
+def privilege_mode() -> str:
+    """How privileged commands can be run: root / sudo / unavailable."""
+    if not IS_LINUX:
+        return "unsupported"
+    if is_root():
+        return "root"
+    if sudo_available():
+        return "sudo"
+    return "unavailable"
+
+
+def needs_sudo_password() -> bool:
+    """Only a non-root user with sudo needs the one-shot password."""
+    return privilege_mode() == "sudo"
+
+
 async def run_sudo(
     plugin: Any, args: List[str], password: str, timeout: float = 180.0
 ) -> Tuple[int, str]:
     if not IS_LINUX:
         return 1, "该操作仅支持 Linux"
-    if not sudo_available():
-        return 1, "系统没有 sudo"
-    if not password:
+    mode = privilege_mode()
+    if mode == "unavailable":
+        return 1, (
+            "当前用户不是 root，且系统未安装 sudo；"
+            "请安装 sudo，或用 root 运行 AstrBot"
+        )
+    if mode == "sudo" and not password:
         return 1, "未提供 sudo 密码"
+    command = ["sudo", "-S", "-p", "", *args] if mode == "sudo" else list(args)
     try:
         proc = await asyncio.create_subprocess_exec(
-            "sudo",
-            "-S",
-            "-p",
-            "",
-            *args,
-            stdin=asyncio.subprocess.PIPE,
+            *command,
+            stdin=asyncio.subprocess.PIPE if mode == "sudo" else asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
     except Exception as exc:
-        return 1, f"启动 sudo 失败: {shorten(str(exc), 160)}"
+        return 1, f"启动命令失败: {shorten(str(exc), 160)}"
     try:
-        out, _ = await asyncio.wait_for(proc.communicate((password + "\n").encode()), timeout=timeout)
+        if mode == "sudo":
+            out, _ = await asyncio.wait_for(
+                proc.communicate((password + "\n").encode()), timeout=timeout
+            )
+        else:
+            out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
     except asyncio.TimeoutError:
         try:
             proc.kill()
         except Exception:
             pass
-        return 1, "sudo 命令超时"
+        return 1, "命令执行超时"
     text = (out or b"").decode("utf-8", errors="ignore").strip()
     return int(proc.returncode or 0), text or "(无输出)"
 
@@ -78,7 +107,7 @@ async def fix_qq_permissions(plugin: Any, password: str = "") -> Dict[str, Any]:
     """Fix the common Linux hook blockers: QQ config ownership and ptrace."""
     if not IS_LINUX:
         return {"ok": False, "message": "该操作仅支持 Linux"}
-    if not password:
+    if not password and needs_sudo_password():
         return {"ok": False, "need_sudo": True, "message": "该操作需要 sudo 密码"}
 
     uid = os.getuid()
@@ -178,7 +207,7 @@ def missing_linux_deps() -> List[str]:
 async def install_linux_deps(plugin: Any, password: str = "") -> Dict[str, Any]:
     if not IS_LINUX:
         return {"ok": False, "message": "该操作仅支持 Linux"}
-    if not password:
+    if not password and needs_sudo_password():
         return {"ok": False, "need_sudo": True, "message": "该操作需要 sudo 密码"}
     apt = shutil.which("apt-get") or ("/usr/bin/apt-get" if have_binary("apt-get") else None)
     if not apt:
