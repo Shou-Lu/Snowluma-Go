@@ -61,7 +61,7 @@ from .utils import (
     write_json,
 )  # noqa: F401  (read_json/write_json are kept for future migrations)
 
-PLUGIN_CODE_VERSION = "1.2.1"
+PLUGIN_CODE_VERSION = "1.2.2"
 
 # Bump together with ONBOARD_VERSION in bridge.js so upgraded users get the
 # refreshed guide exactly once.
