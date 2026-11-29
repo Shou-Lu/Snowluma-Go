@@ -238,7 +238,10 @@
 
     async function sudoPublicKey() {
         if (sudoPubKey) return sudoPubKey;
-        const data = await apiGet("sudo/key");
+        // The plugin regenerates its RSA key on every load/restart. Add a
+        // cache-buster so a stale GET (or an intermediary cache) cannot hand
+        // us the previous key and make decryption fail.
+        const data = await apiGet("sudo/key", { t: Date.now() });
         if (!data || !data.n || !data.e) throw new Error("无法获取 sudo 公钥");
         sudoPubKey = {
             n: BigInt("0x" + data.n),
@@ -402,6 +405,12 @@
         const d = (status && status.download) || {};
         if (d.downloading) return true;
         return ["resolving", "downloading", "verifying", "deps", "extracting", "installing"].includes(d.phase);
+    }
+
+    function isQQDownloading(status) {
+        const d = (status && status.qq_download) || {};
+        if (d.downloading) return true;
+        return ["resolving", "downloading", "verifying", "deps", "installing"].includes(d.phase);
     }
 
     function render(status) {
@@ -673,15 +682,19 @@
 
     function renderDownload(status) {
         const panel = $("download-panel");
-        const data = status.download || {};
+        const qqActive = isQQDownloading(status);
+        const data = qqActive ? (status.qq_download || {}) : (status.download || {});
         const phase = data.phase || "idle";
-        const active = isDownloading(status) || phase === "done" || phase === "failed";
+        const active = qqActive || isDownloading(status) || phase === "done" || phase === "failed";
         if (!active) {
             panel.className = "download-panel";
             return;
         }
         panel.className = "download-panel visible" + (phase === "done" ? " done" : phase === "failed" ? " failed" : "");
-        $("dl-title-text").textContent = data.message || (phase === "done" ? "安装完成" : phase === "failed" ? "安装失败" : "正在安装 SnowLuma");
+        const fallbackTitle = qqActive
+            ? (phase === "done" ? "QQ 安装完成" : phase === "failed" ? "QQ 安装失败" : "正在安装 QQ")
+            : (phase === "done" ? "安装完成" : phase === "failed" ? "安装失败" : "正在安装 SnowLuma");
+        $("dl-title-text").textContent = data.message || fallbackTitle;
         $("dl-mirror").textContent = data.current_mirror || "";
         const percent = Math.max(0, Math.min(100, Number(data.percent) || 0));
         $("dl-progress-fill").style.width = percent + "%";
@@ -707,7 +720,7 @@
         $("btn-fix-linux").disabled = S.busy.has("linux-fix");
         $("btn-qq-repair-ui").disabled = S.busy.has("qq-repair");
         $("btn-install-deps").disabled = S.busy.has("linux-deps");
-        $("btn-install-qq").disabled = S.busy.has("qq-install") || !!status.is_windows;
+        $("btn-install-qq").disabled = S.busy.has("qq-install") || isQQDownloading(status) || !!status.is_windows;
     }
 
     // ------------------------------------------------------------------
@@ -1496,12 +1509,15 @@
             "并使用 dpkg 安装 / 升级。建议先关闭正在运行的 QQ。继续？",
             "安装 QQ"
         ))) return;
-        toast("正在检查并安装 Linux QQ，进度可在右侧日志查看", "ok", 4000);
+        // The progress panel lives on the main page; close the config dialog
+        // so the QQ download progress is visible while it runs.
+        closeConfig();
+        toast("正在检查并安装 Linux QQ，请稍候", "ok", 4000);
         let result = await run("qq-install", () => apiPost("qq/install", {}, 600000));
         if (result && result.need_sudo) {
             const enc = await promptSudo("安装 Linux QQ 需要 sudo 密码（仅本次使用）");
             if (!enc) return;
-            toast("正在下载并安装 Linux QQ，进度可在右侧日志查看", "ok", 4000);
+            toast("正在下载并安装 Linux QQ，进度会显示在左侧进度条", "ok", 4000);
             result = await run("qq-install", () =>
                 apiPost("qq/install", { sudo_password_enc: enc }, 600000)
             );

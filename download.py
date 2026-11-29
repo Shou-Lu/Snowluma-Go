@@ -324,6 +324,15 @@ class SnowLumaDownloadMixin:
         if getattr(self, "_qq_installing", False):
             return {"ok": False, "message": "已有 QQ 安装任务在进行"}
         self._qq_installing = True
+        self._reset_qq_download_state()
+        self.qq_download_state.update(
+            {
+                "downloading": True,
+                "phase": "resolving",
+                "message": "正在解析 QQ 安装包",
+                "current_mirror": "GitHub API",
+            }
+        )
         try:
             resolved = await self.resolve_qq_package()
             name = str(resolved.get("asset_name") or DEFAULT_QQ_DEB_NAME)
@@ -345,18 +354,36 @@ class SnowLumaDownloadMixin:
                 pass
 
             prefixes = self._mirror_prefixes()
+            self.qq_download_state.update(
+                {
+                    "phase": "downloading",
+                    "message": f"正在下载 {name}",
+                    "percent": 0,
+                    "downloaded_mb": 0.0,
+                    "speed_kbps": 0.0,
+                    "total_mb": round(size / 1048576, 2) if size else 0.0,
+                    "total_mirrors": len(prefixes),
+                }
+            )
             if size:
                 self._log(
                     f"[qq-install] 开始下载 {name}（{round(size / 1048576, 1)}MB）"
                 )
             else:
                 self._log(f"[qq-install] 开始下载 {name}")
-            # Keep QQ download progress out of the SnowLuma install panel.
-            qq_state: Dict[str, Any] = {}
             downloaded = False
             for idx, prefix in enumerate(prefixes, 1):
                 target = url if not prefix else f"{prefix.rstrip('/')}/{url}"
                 label = prefix or "official"
+                self.qq_download_state.update(
+                    {
+                        "current_index": idx,
+                        "current_mirror": label,
+                        "percent": 0,
+                        "downloaded_mb": 0.0,
+                        "speed_kbps": 0.0,
+                    }
+                )
                 self._log(f"[qq-install] [{idx}/{len(prefixes)}] 尝试源: {label}")
                 if await self._download_to_file(
                     target,
@@ -365,7 +392,7 @@ class SnowLumaDownloadMixin:
                     idx,
                     len(prefixes),
                     expected_size=size,
-                    state=qq_state,
+                    state=self.qq_download_state,
                 ):
                     downloaded = True
                     self._last_good_mirror = prefix
@@ -378,6 +405,9 @@ class SnowLumaDownloadMixin:
             if not downloaded:
                 raise RuntimeError("QQ 安装包下载失败（所有下载源均失败）")
 
+            self.qq_download_state.update(
+                {"phase": "verifying", "message": "校验 QQ 安装包", "percent": 100}
+            )
             try:
                 with open(deb, "rb") as fh:
                     magic = fh.read(8)
@@ -388,6 +418,14 @@ class SnowLumaDownloadMixin:
 
             digest = self._sha256_file(deb)
             self._log(f"[qq-install] [ok] 下载完成（SHA256 {digest[:16]}…），开始安装")
+            self.qq_download_state.update(
+                {
+                    "phase": "installing",
+                    "message": "正在安装 QQ",
+                    "percent": 100,
+                    "current_mirror": "dpkg",
+                }
+            )
 
             code, output = await run_sudo(
                 self.plugin, ["dpkg", "-i", str(deb)], sudo_password, timeout=600
@@ -397,6 +435,9 @@ class SnowLumaDownloadMixin:
                     f"[qq-install] [warn] dpkg 返回 {code}，尝试自动补齐依赖: "
                     f"{shorten(str(output), 160)}",
                     "warning",
+                )
+                self.qq_download_state.update(
+                    {"phase": "deps", "message": "正在补齐 QQ 依赖"}
                 )
                 _update_code, _update_out = await run_sudo(
                     self.plugin,
@@ -428,6 +469,14 @@ class SnowLumaDownloadMixin:
             message = "Linux QQ 安装完成" + suffix
             if not qq_info.get("installed"):
                 message += "，但未检测到可执行文件，可在配置里手动填写 QQ 路径"
+            self.qq_download_state.update(
+                {
+                    "downloading": False,
+                    "phase": "done",
+                    "percent": 100,
+                    "message": message,
+                }
+            )
             return {
                 "ok": True,
                 "message": message,
@@ -437,9 +486,17 @@ class SnowLumaDownloadMixin:
             }
         except Exception as e:
             self._log(f"[qq-install] [err] {e}", "error")
+            self.qq_download_state.update(
+                {
+                    "downloading": False,
+                    "phase": "failed",
+                    "message": str(e),
+                }
+            )
             return {"ok": False, "message": str(e)}
         finally:
             self._qq_installing = False
+            self.qq_download_state["downloading"] = False
 
     # ------------------------------------------------------------------ #
     # Download
@@ -447,6 +504,22 @@ class SnowLumaDownloadMixin:
 
     def _reset_download_state(self) -> None:
         self.download_state.update(
+            {
+                "downloading": False,
+                "percent": 0,
+                "downloaded_mb": 0.0,
+                "total_mb": 0.0,
+                "speed_kbps": 0.0,
+                "current_mirror": "",
+                "current_index": 0,
+                "total_mirrors": 0,
+                "phase": "idle",
+                "message": "",
+            }
+        )
+
+    def _reset_qq_download_state(self) -> None:
+        self.qq_download_state.update(
             {
                 "downloading": False,
                 "percent": 0,

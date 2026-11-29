@@ -288,7 +288,7 @@ class SnowLumaGoPlugin(Star):
             plain = self._sudo_key.decrypt(raw, asym_padding.PKCS1v15())
             return plain.decode("utf-8").strip(), ""
         except Exception:
-            return "", "sudo 密码解密失败，请重试"
+            return "", "sudo 密钥已过期，请刷新网页（F5）后重试"
 
     async def _read_sudo_payload(self) -> tuple:
         try:

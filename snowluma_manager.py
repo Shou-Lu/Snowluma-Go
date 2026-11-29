@@ -99,6 +99,21 @@ class SnowLumaManager(SnowLumaDownloadMixin):
             "phase": "idle",
             "message": "",
         }
+        # Linux QQ uses the same download panel as SnowLuma, but keeps its
+        # progress separate so a QQ install never disables / relabels the
+        # SnowLuma install flow.
+        self.qq_download_state: Dict[str, Any] = {
+            "downloading": False,
+            "percent": 0,
+            "downloaded_mb": 0.0,
+            "total_mb": 0.0,
+            "speed_kbps": 0.0,
+            "current_mirror": "",
+            "current_index": 0,
+            "total_mirrors": 0,
+            "phase": "idle",
+            "message": "",
+        }
         self._downloading = False
         self._log_task: Optional[asyncio.Task] = None
         self._auto_task: Optional[asyncio.Task] = None
@@ -1106,6 +1121,7 @@ class SnowLumaManager(SnowLumaDownloadMixin):
             "qq": qq_info,
             "qq_env": self.qq.qq_env_status(),
             "download": dict(self.download_state),
+            "qq_download": dict(self.qq_download_state),
             "log_count": len(self.log_lines),
             "last_error": self.last_error,
             "last_error_at": self.last_error_at,
